@@ -31,33 +31,30 @@ impl HyprlandDispatcher {
         } else {
             &["ctrl"][..]
         };
-        self.send_shortcut(modifiers, "v", Some("active")).await
+        self.send_shortcut(modifiers, "v").await
     }
 
     pub(super) async fn send_global_paste_shortcut(&self) -> Result<()> {
         // Universal paste: Shift+Insert works in most applications including terminals.
-        self.send_shortcut(&["shift"], "Insert", Some("active"))
-            .await
+        self.send_shortcut(&["shift"], "Insert").await
     }
 
-    async fn send_shortcut(
-        &self,
-        modifiers: &[&str],
-        key: &str,
-        target: Option<&str>,
-    ) -> Result<()> {
-        let mods_segment = if modifiers.is_empty() {
-            String::new()
-        } else {
-            modifiers.join(" ")
-        };
-        let target_segment = target.map(|t| format!(", {t}")).unwrap_or_default();
-        let command = if mods_segment.is_empty() {
-            format!("dispatch sendshortcut {key}{target_segment}")
-        } else {
-            format!("dispatch sendshortcut {mods_segment}, {key}{target_segment}")
-        };
-        let response = self.send_command(&command).await?;
+    async fn send_shortcut(&self, modifiers: &[&str], key: &str) -> Result<()> {
+        let modifiers = modifiers.join(" ");
+        let legacy_command = format!("dispatch sendshortcut {modifiers}, {key}, active");
+        let mut response = self.send_command(&legacy_command).await?;
+
+        // Hyprland's Lua dispatcher adds this hint when it rejects legacy syntax.
+        // https://github.com/hyprwm/Hyprland/blob/a0136d8c04687bb36eb8a28eb9d1ff92aea99704/src/debug/HyprCtl.cpp#L1105-L1117
+        if response.starts_with("error:")
+            && response.contains("dispatch in lua is a shorthand for hl.dispatch")
+        {
+            let lua_command = format!(
+                "dispatch hl.dsp.send_shortcut({{mods=\"{modifiers}\", key=\"{key}\", window=\"active\"}})"
+            );
+            response = self.send_command(&lua_command).await?;
+        }
+
         if response.is_empty() || response.eq_ignore_ascii_case("ok") {
             Ok(())
         } else {
